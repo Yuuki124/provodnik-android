@@ -132,6 +132,7 @@ object PcLinkClient {
                 receiveDir = json.optString("receive_dir"),
                 home = json.optString("home"),
                 roots = roots,
+                pcId = json.optString("pc_id"),
             )
         }
 

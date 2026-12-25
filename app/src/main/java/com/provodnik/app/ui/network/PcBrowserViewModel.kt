@@ -76,9 +76,11 @@ class PcBrowserViewModel(
             }
         }
         viewModelScope.launch {
-            var previousIds = container.uploads.itemsFor(connection.id).map { it.id }.toSet()
+            val initial = store.pcConnection(connection.id) ?: connection
+            var previousIds = container.uploads.itemsFor(initial).map { it.id }.toSet()
             container.uploads.pending.collect { list ->
-                val currentIds = list.filter { it.connectionId == connection.id }.map { it.id }.toSet()
+                val live = store.pcConnection(connection.id) ?: connection
+                val currentIds = list.filter { container.uploads.belongsTo(it, live) }.map { it.id }.toSet()
                 if (previousIds.any { it !in currentIds } && service.runtimes.value[connection.id]?.online == true) {
                     refresh()
                 }
@@ -253,6 +255,7 @@ class PcBrowserViewModel(
     fun uploadUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val dir = _state.value.currentPath.ifBlank { _state.value.info?.receiveDir.orEmpty() }
+        val live = store.pcConnection(connection.id) ?: connection
         viewModelScope.launch {
             val taskId = transfers.start(
                 title = if (uris.size == 1) "Подготовка к отправке на ПК: ${documentName(context, uris[0])}" else "Подготовка файлов к отправке: ${uris.size}",
@@ -266,7 +269,7 @@ class PcBrowserViewModel(
                 transfers.detail(taskId, "Подготовка: $name")
                 try {
                     withContext(Dispatchers.IO) {
-                        container.uploads.enqueueFromUri(connection.id, dir, uri, name) { done, total ->
+                        container.uploads.enqueueFromUri(connection.id, live.pcId, dir, uri, name) { done, total ->
                             transfers.progress(taskId, done, total, "Подготовка: $name")
                         }
                     }

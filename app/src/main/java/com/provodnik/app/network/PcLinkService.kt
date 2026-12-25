@@ -30,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Здесь же работает оффлайн-очередь отправки на ПК: файлы, выбранные без связи
  * с компьютером, лежат на телефоне и автоматически уходят, как только ПК снова
- * становится доступен.
+ * становится доступен. Очередь привязана к постоянному pc_id компьютера;
+ * при смене IP/порта адрес обновляется через UDP-поиск в сети.
  */
 class PcLinkService(
     private val store: ConnectionStore,
@@ -45,6 +46,7 @@ class PcLinkService(
     private val jobs = ConcurrentHashMap<String, Job>()
     private val seenInboxIds = ConcurrentHashMap<String, MutableSet<Long>>()
     private val drainLocks = ConcurrentHashMap<String, Mutex>()
+    private val lastDiscovery = ConcurrentHashMap<String, Long>()
 
     fun start() {
         reload()
@@ -100,7 +102,9 @@ class PcLinkService(
         jobs.remove(id)?.cancel()
         seenInboxIds.remove(id)
         drainLocks.remove(id)
-        uploads.removeForConnection(id)
+        lastDiscovery.remove(id)
+        // Накопленные файлы НЕ удаляем: они привязаны к pc_id и отправятся,
+        // когда этот ПК снова подключат.
         _runtimes.update { it - id }
     }
 
@@ -113,7 +117,8 @@ class PcLinkService(
 
     /** Запускает отправку накопленной очереди, если она ещё не отправляется. */
     fun kickUploads(connectionId: String) {
-        if (uploads.itemsFor(connectionId).none { it.error == null }) return
+        val connection = store.pcConnection(connectionId) ?: return
+        if (uploads.itemsFor(connection).none { it.error == null }) return
         scope.launch(Dispatchers.IO) {
             val lock = drainLocks.computeIfAbsent(connectionId) { Mutex() }
             if (!lock.tryLock()) return@launch
@@ -126,9 +131,9 @@ class PcLinkService(
     }
 
     private suspend fun drainUploads(connectionId: String) {
-        val queued = uploads.itemsFor(connectionId).filter { it.error == null && File(it.localPath).isFile }
-        if (queued.isEmpty()) return
         val connection = store.pcConnection(connectionId) ?: return
+        val queued = uploads.itemsFor(connection).filter { it.error == null && File(it.localPath).isFile }
+        if (queued.isEmpty()) return
         val multiple = queued.size > 1
         val taskId = transfers.start(
             title = if (multiple) "Отправка на ПК: ${queued.size} файл(ов)" else "Отправка на ПК: ${queued.first().name}",
@@ -163,7 +168,7 @@ class PcLinkService(
                     interrupted = true
                     break
                 }
-                val firstFailure = uploads.itemsFor(connectionId).firstOrNull { it.id == item.id }?.error == null
+                val firstFailure = uploads.itemsFor(connection).firstOrNull { it.id == item.id }?.error == null
                 uploads.markError(item.id, error.message ?: "Ошибка отправки")
                 if (firstFailure) {
                     messenger.show("Не удалось отправить «${item.name}»: ${error.message}")
@@ -174,7 +179,7 @@ class PcLinkService(
                 break
             }
         }
-        val waiting = uploads.itemsFor(connectionId).count { it.error == null }
+        val waiting = uploads.itemsFor(connection).count { it.error == null }
         when {
             interrupted && sent == 0 -> {
                 transfers.finish(taskId, "Файлы останутся в очереди до подключения")
@@ -196,6 +201,33 @@ class PcLinkService(
         }
     }
 
+    /**
+     * Если ПК не отвечает по сохранённому адресу, ищем его в локальной сети
+     * через UDP-обнаружение и сверяем постоянный pc_id. При смене IP/порта
+     * адрес подключения обновляется автоматически.
+     */
+    private suspend fun tryRediscover(connectionId: String, connection: PcConnection): Boolean {
+        val now = System.currentTimeMillis()
+        val last = lastDiscovery[connectionId] ?: 0L
+        if (now - last < 8000L) return false
+        lastDiscovery[connectionId] = now
+        val found = PcDiscovery.discover(1500L)
+        val match = found.firstOrNull { result ->
+            if (connection.pcId.isNotBlank()) {
+                result.pcId == connection.pcId
+            } else {
+                result.name == connection.name
+            }
+        } ?: return false
+        val newUrl = "http://${match.host}:${match.port}/"
+        val newPcId = match.pcId.ifBlank { connection.pcId }
+        if (newUrl == connection.baseUrl && newPcId == connection.pcId) return false
+        val updated = connection.copy(baseUrl = newUrl, pcId = newPcId)
+        store.savePc(updated)
+        if (newPcId.isNotBlank()) uploads.rebind(updated, newPcId)
+        return true
+    }
+
     private suspend fun loop(connectionId: String) {
         while (currentCoroutineContext().isActive) {
             val connection = store.pcConnection(connectionId) ?: break
@@ -204,6 +236,12 @@ class PcLinkService(
                 val deviceId = store.deviceId
                 val deviceName = store.deviceName
                 val info = PcLinkClient.hello(connection, deviceId, deviceName)
+                var active = connection
+                if (info.pcId.isNotBlank() && info.pcId != connection.pcId) {
+                    active = connection.copy(pcId = info.pcId)
+                    store.savePc(active)
+                    uploads.rebind(active, info.pcId)
+                }
                 val inbox = PcLinkClient.inbox(connection, deviceId)
                 store.savePcInfo(connectionId, info)
                 store.savePcInbox(connectionId, inbox)
@@ -223,7 +261,7 @@ class PcLinkService(
                     )
                 }
                 val runtime = PcRuntime(
-                    connection = connection,
+                    connection = active,
                     online = true,
                     authError = false,
                     pcName = info.pcName,
@@ -234,6 +272,7 @@ class PcLinkService(
                 _runtimes.update { current ->
                     if (connectionId !in current) current else current + (connectionId to runtime)
                 }
+                lastDiscovery.remove(connectionId)
                 kickUploads(connectionId)
             } catch (error: CancellationException) {
                 throw error
@@ -243,11 +282,18 @@ class PcLinkService(
                     val old = current[connectionId] ?: return@update current
                     current + (connectionId to old.copy(connection = connection, online = false, authError = auth))
                 }
-                nextDelay = if (auth) 9000L else 3500L
+                if (!auth && tryRediscover(connectionId, connection)) {
+                    nextDelay = 500L
+                } else {
+                    nextDelay = if (auth) 9000L else 3500L
+                }
             } catch (_: Throwable) {
                 _runtimes.update { current ->
                     val old = current[connectionId] ?: return@update current
                     current + (connectionId to old.copy(connection = connection, online = false))
+                }
+                if (tryRediscover(connectionId, connection)) {
+                    nextDelay = 500L
                 }
             }
             delay(nextDelay)

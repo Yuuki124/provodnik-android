@@ -167,6 +167,7 @@ class CategoryViewModel(
             return
         }
         viewModelScope.launch {
+            val live = container.store.pcConnection(connection.id) ?: connection
             val dir = container.store.pcCache(connection.id).info?.receiveDir.orEmpty()
             val taskId = transfers.start(
                 title = if (files.size == 1) "Подготовка к отправке на ПК: ${files[0].name}" else "Подготовка файлов к отправке: ${files.size}",
@@ -179,7 +180,7 @@ class CategoryViewModel(
                 transfers.detail(taskId, "Подготовка: ${file.name}")
                 try {
                     withContext(Dispatchers.IO) {
-                        container.uploads.enqueueFromFile(connection.id, dir, file) { done, total ->
+                        container.uploads.enqueueFromFile(connection.id, live.pcId, dir, file) { done, total ->
                             transfers.progress(taskId, done, total, "Подготовка: ${file.name}")
                         }
                     }

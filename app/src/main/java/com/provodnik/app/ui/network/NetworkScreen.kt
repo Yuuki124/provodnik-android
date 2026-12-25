@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FolderShared
@@ -65,6 +66,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.provodnik.app.data.PcConnection
 import com.provodnik.app.data.PcDiscoveryResult
 import com.provodnik.app.data.SmbConnection
+import com.provodnik.app.data.formatBytes
 import com.provodnik.app.data.normalizeBasePath
 import com.provodnik.app.network.PcDiscovery
 import com.provodnik.app.network.PcLinkClient
@@ -183,15 +185,27 @@ fun NetworkScreen(
             val temp = PcConnection(id = "pending", name = "Компьютер", baseUrl = parsed.baseUrl, token = parsed.token)
             try {
                 val info = PcLinkClient.hello(temp, container.store.deviceId, container.store.deviceName)
-                val existing = container.store.pcConnections()
-                    .firstOrNull { it.baseUrl == parsed.baseUrl && it.token == parsed.token }
-                val connection = existing?.copy(name = info.pcName)
-                    ?: PcConnection(
+                val all = container.store.pcConnections()
+                val existing = all.firstOrNull { info.pcId.isNotBlank() && it.pcId == info.pcId }
+                    ?: all.firstOrNull { it.baseUrl == parsed.baseUrl && it.token == parsed.token }
+                    ?: all.firstOrNull { it.baseUrl == parsed.baseUrl }
+                val connection = if (existing != null) {
+                    existing.copy(
+                        name = info.pcName,
+                        baseUrl = parsed.baseUrl,
+                        token = parsed.token,
+                        pcId = info.pcId.ifBlank { existing.pcId },
+                    )
+                } else {
+                    PcConnection(
                         id = UUID.randomUUID().toString(),
                         name = info.pcName,
                         baseUrl = parsed.baseUrl,
                         token = parsed.token,
+                        pcId = info.pcId,
                     )
+                }
+                if (info.pcId.isNotBlank()) container.uploads.rebind(connection, info.pcId)
                 container.pcService.addOrUpdate(connection)
                 pcDialog = null
                 onOpenPc(connection.id)
@@ -339,7 +353,7 @@ fun NetworkScreen(
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                                val pendingForPc = pendingUploads.count { it.connectionId == pc.id }
+                                val pendingForPc = pendingUploads.count { container.uploads.belongsTo(it, pc) }
                                 if (pendingForPc > 0) {
                                     Text(
                                         text = "Ожидают отправки на ПК: $pendingForPc",
@@ -354,6 +368,43 @@ fun NetworkScreen(
                                     contentDescription = "Удалить компьютер",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                    }
+                    val knownConnections = runtimes.values.map { it.connection }
+                    val orphanUploads = pendingUploads.filter { item ->
+                        knownConnections.none { conn -> container.uploads.belongsTo(item, conn) }
+                    }
+                    if (orphanUploads.isNotEmpty()) {
+                        Text(
+                            "Очередь отправки на ПК",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        for (item in orphanUploads) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        item.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${formatBytes(item.size)} · отправится, когда ПК снова подключат",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { container.uploads.remove(item.id) }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Убрать из очереди")
+                                }
                             }
                         }
                     }
@@ -722,9 +773,16 @@ fun NetworkScreen(
     }
 
     deletePc?.let { pc ->
+        val pendingForDelete = pendingUploads.count { container.uploads.belongsTo(it, pc) }
+        val deleteText = buildString {
+            append("Связь с «${pc.name}» будет удалена с телефона. На компьютере ничего не изменится.")
+            if (pendingForDelete > 0) {
+                append("\n\nВ очереди файлов: $pendingForDelete. Они сохранятся и отправятся после повторного подключения этого ПК.")
+            }
+        }
         ConfirmDialog(
             title = "Удалить компьютер?",
-            text = "Связь с «${pc.name}» будет удалена с телефона. На компьютере ничего не изменится.",
+            text = deleteText,
             confirmText = "Удалить",
             onDismiss = { deletePc = null },
             onConfirm = {

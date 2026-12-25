@@ -17,6 +17,10 @@ import java.util.UUID
  * Локальная очередь файлов на отправку в Проводник на ПК.
  * Файлы копируются в приватную папку приложения и переживают перезапуск,
  * а отправляются автоматически, как только появляется связь с компьютером.
+ *
+ * Очередь привязана к постоянному pc_id компьютера (из /api/hello), а не к
+ * записи подключения: смена IP, порта или кода подключения не отрывает файлы
+ * от ПК, а удаление подключения не удаляет файлы.
  */
 class UploadQueueStore(context: Context) {
     private val appContext = context.applicationContext
@@ -35,11 +39,44 @@ class UploadQueueStore(context: Context) {
 
     fun items(): List<PendingUpload> = _pending.value
 
-    fun itemsFor(connectionId: String): List<PendingUpload> =
-        _pending.value.filter { it.connectionId == connectionId }
+    fun itemsFor(connection: PcConnection): List<PendingUpload> =
+        _pending.value.filter { belongsTo(it, connection) }
+
+    /** Относится ли файл из очереди к этому подключению (по pc_id или по id записи). */
+    fun belongsTo(item: PendingUpload, connection: PcConnection): Boolean {
+        if (item.pcId.isNotBlank() && connection.pcId.isNotBlank() && item.pcId == connection.pcId) return true
+        return item.connectionId == connection.id || item.pcId == connection.id
+    }
+
+    /**
+     * Переносит старые записи очереди (привязанные только к connectionId) на
+     * только что полученный pc_id компьютера и обновляет привязку к connectionId.
+     */
+    fun rebind(connection: PcConnection, pcId: String) {
+        if (pcId.isBlank()) return
+        synchronized(lock) {
+            var changed = false
+            val next = _pending.value.map { item ->
+                val belongs = item.pcId == pcId ||
+                    item.pcId == connection.id ||
+                    (item.pcId.isBlank() && item.connectionId == connection.id)
+                if (belongs && (item.pcId != pcId || item.connectionId != connection.id)) {
+                    changed = true
+                    item.copy(pcId = pcId, connectionId = connection.id)
+                } else {
+                    item
+                }
+            }
+            if (changed) {
+                _pending.value = next
+                persist(next)
+            }
+        }
+    }
 
     fun enqueueFromUri(
         connectionId: String,
+        pcId: String,
         dir: String,
         uri: Uri,
         name: String,
@@ -47,23 +84,25 @@ class UploadQueueStore(context: Context) {
     ): PendingUpload {
         val input = appContext.contentResolver.openInputStream(uri)
             ?: throw IOException("Не удалось открыть файл")
-        return input.use { enqueueStream(connectionId, dir, name, it, -1L, onProgress) }
+        return input.use { enqueueStream(connectionId, pcId, dir, name, it, -1L, onProgress) }
     }
 
     fun enqueueFromFile(
         connectionId: String,
+        pcId: String,
         dir: String,
         file: File,
         onProgress: ((Long, Long) -> Unit)? = null,
     ): PendingUpload {
         if (!file.isFile) throw IOException("Файл не найден: ${file.name}")
         return file.inputStream().use {
-            enqueueStream(connectionId, dir, file.name, it, file.length(), onProgress)
+            enqueueStream(connectionId, pcId, dir, file.name, it, file.length(), onProgress)
         }
     }
 
     private fun enqueueStream(
         connectionId: String,
+        pcId: String,
         dir: String,
         name: String,
         input: InputStream,
@@ -98,6 +137,8 @@ class UploadQueueStore(context: Context) {
             size = copied,
             localPath = target.absolutePath,
             createdAt = System.currentTimeMillis(),
+            error = null,
+            pcId = pcId,
         )
         synchronized(lock) {
             val next = _pending.value + item
@@ -163,6 +204,7 @@ class UploadQueueStore(context: Context) {
                 localPath = localPath,
                 createdAt = obj.optLong("createdAt"),
                 error = obj.optString("error").takeIf { it.isNotBlank() },
+                pcId = obj.optString("pc_id"),
             )
         }
         return result
@@ -175,6 +217,7 @@ class UploadQueueStore(context: Context) {
                 JSONObject()
                     .put("id", item.id)
                     .put("connectionId", item.connectionId)
+                    .put("pc_id", item.pcId)
                     .put("dir", item.dir)
                     .put("name", item.name)
                     .put("size", item.size)

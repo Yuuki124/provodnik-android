@@ -113,12 +113,14 @@ data class PcConnection(
     val name: String,
     val baseUrl: String,
     val token: String,
+    val pcId: String = "",
 )
 
 data class PcDiscoveryResult(
     val name: String,
     val host: String,
     val port: Int,
+    val pcId: String = "",
 )
 
 data class PcRoot(val name: String, val path: String)
@@ -128,6 +130,7 @@ data class PcInfo(
     val receiveDir: String,
     val home: String,
     val roots: List<PcRoot>,
+    val pcId: String = "",
 )
 
 data class PcList(
@@ -152,6 +155,8 @@ data class PendingUpload(
     val localPath: String,
     val createdAt: Long,
     val error: String? = null,
+    /** Постоянный идентификатор ПК из /api/hello; пуст у записей старой версии. */
+    val pcId: String = "",
 )
 
 /** Кэш данных ПК для работы без связи: папки, входящие и уже показанные файлы. */

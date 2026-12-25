@@ -2,15 +2,28 @@ package com.provodnik.app.data
 
 import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 class ConnectionStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("provodnik_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("provodnik_prefs", Context.MODE_PRIVATE)
 
     val deviceId: String
         get() {
+            // ANDROID_ID не меняется при переустановке приложения (в рамках пользователя и подписи),
+            // поэтому очередь на ПК, адресованная этому устройству, не теряется.
+            val androidId = runCatching {
+                Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
+            }.getOrNull()?.trim()
+            if (!androidId.isNullOrBlank() &&
+                androidId.length in 8..64 &&
+                androidId.all { it.isLetterOrDigit() }
+            ) {
+                return androidId
+            }
             val existing = prefs.getString("device_id", null)
             if (!existing.isNullOrBlank()) return existing
             val id = UUID.randomUUID().toString().replace("-", "").take(16)
@@ -111,6 +124,7 @@ class ConnectionStore(context: Context) {
                     name = obj.optString("name").ifBlank { "Компьютер" },
                     baseUrl = baseUrl,
                     token = token,
+                    pcId = obj.optString("pc_id"),
                 )
             }
         }.getOrDefault(emptyList())
@@ -215,7 +229,8 @@ class ConnectionStore(context: Context) {
                     .put("id", item.id)
                     .put("name", item.name)
                     .put("baseUrl", item.baseUrl)
-                    .put("token", item.token),
+                    .put("token", item.token)
+                    .put("pc_id", item.pcId),
             )
         }
         prefs.edit().putString("pc_connections", array.toString()).apply()

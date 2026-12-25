@@ -70,6 +70,7 @@ object PcDiscovery {
                 name = json.optString("pc_name").ifBlank { "Компьютер" },
                 host = host,
                 port = port,
+                pcId = json.optString("pc_id"),
             )
         }.getOrNull()
     }

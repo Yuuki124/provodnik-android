@@ -466,7 +466,8 @@ fun PcBrowserScreen(connectionId: String, onBack: () -> Unit) {
     val runtimes by container.pcService.runtimes.collectAsState()
     val runtime = runtimes[connectionId]
     val pendingAll by container.uploads.pending.collectAsState()
-    val pendingUploads = pendingAll.filter { it.connectionId == connectionId }
+    val liveConnection = runtime?.connection ?: connection
+    val pendingUploads = pendingAll.filter { container.uploads.belongsTo(it, liveConnection) }
 
     var tabInbox by remember { mutableStateOf(false) }
     var menuForPath by remember { mutableStateOf<String?>(null) }
@@ -642,9 +643,15 @@ fun PcBrowserScreen(connectionId: String, onBack: () -> Unit) {
         )
     }
     if (showDisconnect) {
+        val disconnectText = buildString {
+            append("Связь с «$pcTitle» будет удалена с телефона. На компьютере ничего не изменится.")
+            if (pendingUploads.isNotEmpty()) {
+                append("\n\nВ очереди на этот ПК файлов: ${pendingUploads.size}. Они сохранятся и отправятся после повторного подключения этого ПК.")
+            }
+        }
         ConfirmDialog(
             title = "Отключить компьютер?",
-            text = "Связь с «$pcTitle» будет удалена с телефона. На компьютере ничего не изменится.",
+            text = disconnectText,
             confirmText = "Отключить",
             onDismiss = { showDisconnect = false },
             onConfirm = {
