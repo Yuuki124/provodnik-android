@@ -140,6 +140,9 @@ fun SmbBrowserScreen(connectionId: String, onBack: () -> Unit) {
     var topMenu by remember { mutableStateOf(false) }
     var fabMenu by remember { mutableStateOf(false) }
 
+    val visibleEntries = remember(state.entries, state.sort, state.ascending) {
+        state.visibleEntries
+    }
     val selectedEntries = state.entries.filter { it.relPath in state.selected }
 
     Scaffold(
@@ -304,7 +307,7 @@ fun SmbBrowserScreen(connectionId: String, onBack: () -> Unit) {
                             Button(onClick = vm::refresh) { Text("Повторить") }
                         }
                     }
-                    state.visibleEntries.isEmpty() -> {
+                    visibleEntries.isEmpty() -> {
                         EmptyState(
                             icon = Icons.Rounded.FolderOpen,
                             title = "Папка пуста",
@@ -317,7 +320,7 @@ fun SmbBrowserScreen(connectionId: String, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 96.dp),
                         ) {
-                            items(state.visibleEntries, key = { it.relPath }) { entry ->
+                            items(visibleEntries, key = { it.relPath }) { entry ->
                                 val isSelected = entry.relPath in state.selected
                                 Box(Modifier.fillMaxWidth()) {
                                     FileRow(

@@ -104,14 +104,24 @@ fun formatBytes(bytes: Long): String {
     return text.replace('.', ',') + " " + units[index]
 }
 
+private val dateTimeFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+}
+
+private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat =
+        SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+}
+
 fun formatDate(millis: Long): String {
     if (millis <= 0L) return "—"
-    return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(millis))
+    return dateTimeFormatter.get()!!.format(Date(millis))
 }
 
 fun formatShortDate(millis: Long): String {
     if (millis <= 0L) return "—"
-    return SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(millis))
+    return shortDateFormatter.get()!!.format(Date(millis))
 }
 
 fun validateFileName(name: String): String? {

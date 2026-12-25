@@ -142,6 +142,9 @@ fun CategoryScreen(
     var selectionMore by remember { mutableStateOf(false) }
     var pcChooserPaths by remember { mutableStateOf<List<String>?>(null) }
 
+    val visibleEntries = remember(state.entries, state.sort, state.ascending) {
+        state.visibleEntries
+    }
     val selectedEntries = state.entries.filter { it.path in state.selected }
     val selectedPaths = selectedEntries.map { it.path }
     val pcConnections = container.store.pcConnections()
@@ -301,7 +304,7 @@ fun CategoryScreen(
                             TextButton(onClick = vm::refresh) { Text("Повторить") }
                         }
                     }
-                    state.visibleEntries.isEmpty() -> {
+                    visibleEntries.isEmpty() -> {
                         val hint = when (type) {
                             CategoryType.IMAGES -> "Фотографии и картинки появятся здесь автоматически."
                             CategoryType.VIDEOS -> "Видеофайлы на устройстве появятся здесь автоматически."
@@ -327,7 +330,7 @@ fun CategoryScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(state.visibleEntries, key = { it.path }) { entry ->
+                            items(visibleEntries, key = { it.path }) { entry ->
                                 val isSelected = entry.path in state.selected
                                 val gridLeading: (@Composable () -> Unit)? = if (
                                     entry.kind == FileKind.IMAGE || entry.kind == FileKind.VIDEO || entry.kind == FileKind.APK
@@ -371,7 +374,7 @@ fun CategoryScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 24.dp),
                         ) {
-                            items(state.visibleEntries, key = { it.path }) { entry ->
+                            items(visibleEntries, key = { it.path }) { entry ->
                                 val isSelected = entry.path in state.selected
                                 val leading: (@Composable () -> Unit)? = if (
                                     entry.kind == FileKind.IMAGE || entry.kind == FileKind.VIDEO || entry.kind == FileKind.APK

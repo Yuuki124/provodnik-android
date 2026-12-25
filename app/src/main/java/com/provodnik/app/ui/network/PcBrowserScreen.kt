@@ -158,6 +158,7 @@ private fun PcFilesTab(
     onMenuForPath: (String?) -> Unit,
 ) {
     val info = state.info
+    val visibleEntries = remember(state.entries) { state.visibleEntries }
     Column(Modifier.fillMaxSize()) {
         if (info != null) {
             LazyRow(
@@ -262,7 +263,7 @@ private fun PcFilesTab(
                         Button(onClick = vm::refresh) { Text("Повторить") }
                     }
                 }
-                state.visibleEntries.isEmpty() -> {
+                visibleEntries.isEmpty() -> {
                     EmptyState(
                         icon = Icons.Rounded.FolderOpen,
                         title = "Папка пуста",
@@ -275,7 +276,7 @@ private fun PcFilesTab(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 24.dp),
                     ) {
-                        items(state.visibleEntries, key = { it.path }) { entry ->
+                        items(visibleEntries, key = { it.path }) { entry ->
                             Box(Modifier.fillMaxWidth()) {
                                 FileRow(
                                     name = entry.name,

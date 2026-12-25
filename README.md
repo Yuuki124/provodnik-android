@@ -22,11 +22,11 @@
 
 ## Установка
 
-1. Скачайте `Provodnik-Android-0.1.0.apk` из раздела [Releases](https://github.com/Yuuki124/provodnik-android/releases).
+1. Скачайте `Provodnik-Android-0.1.1.apk` из раздела [Releases](https://github.com/Yuuki124/provodnik-android/releases).
 2. Разрешите установку из неизвестных источников и установите APK.
 3. При первом запуске выдайте Проводнику доступ ко всем файлам: без него Android не даст просматривать папки и выполнять операции с файлами.
 
-Требования: Android 8.0 (API 26) и выше. APK собран с debug-подписью.
+Требования: Android 8.0 (API 26) и выше. APK собран в release-режиме (R8 и оптимизация ресурсов) и подписан debug-ключом, поэтому устанавливается обновлением поверх 0.1.0.
 
 ## Подключение к Проводнику на ПК
 
@@ -64,10 +64,10 @@
 ```powershell
 git clone https://github.com/Yuuki124/provodnik-android.git
 cd provodnik-android
-.\gradlew.bat assembleDebug
+.\gradlew.bat assembleRelease
 ```
 
-Готовый APK появится в `app\build\outputs\apk\debug\app-debug.apk`.
+Готовый APK появится в `app\build\outputs\apk\release\app-release.apk`. Для отладочной сборки без R8 используйте `.\gradlew.bat assembleDebug`.
 
 Юнит-тесты (форматирование, имена файлов, сортировка, разбор QR и протокол обмена с ПК):
 

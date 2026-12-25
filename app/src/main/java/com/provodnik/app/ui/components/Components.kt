@@ -105,6 +105,7 @@ import com.provodnik.app.data.ThumbnailLoader
 import com.provodnik.app.data.TransferItem
 import com.provodnik.app.data.formatBytes
 import com.provodnik.app.data.formatShortDate
+import kotlinx.coroutines.delay
 
 fun iconForKind(kind: FileKind): ImageVector = when (kind) {
     FileKind.FOLDER -> Icons.Rounded.Folder
@@ -214,8 +215,14 @@ fun LocalThumbnail(
     iconSize: Dp = 26.dp,
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = version, key3 = kind) {
-        value = ThumbnailLoader.load(context, path, kind, version)
+    val initial = remember(path, version, kind) { ThumbnailLoader.peekMemory(path, kind, version) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = initial, key1 = path, key2 = version, key3 = kind) {
+        if (value == null) {
+            // Небольшая задержка: при быстром пролистывании элементы, ушедшие за экран,
+            // отменяются до тяжёлого декодирования миниатюры.
+            delay(130)
+            value = ThumbnailLoader.load(context, path, kind, version)
+        }
     }
     val loaded = bitmap
     if (loaded != null && (kind == FileKind.IMAGE || kind == FileKind.VIDEO || kind == FileKind.APK)) {
@@ -444,7 +451,6 @@ fun FileGridItem(
 ) {
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
     Card(
-        onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(

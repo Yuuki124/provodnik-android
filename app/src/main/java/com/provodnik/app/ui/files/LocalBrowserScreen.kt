@@ -186,6 +186,9 @@ fun LocalBrowserScreen(initialPath: String, onBack: () -> Unit) {
     var selectionMore by remember { mutableStateOf(false) }
     var pcChooserPaths by remember { mutableStateOf<List<String>?>(null) }
 
+    val visibleEntries = remember(state.entries, state.query, state.sort, state.ascending) {
+        state.visibleEntries
+    }
     val selectedEntries = state.entries.filter { it.path in state.selected }
     val selectedPaths = selectedEntries.map { it.path }
     val pcConnections = container.store.pcConnections()
@@ -459,7 +462,7 @@ fun LocalBrowserScreen(initialPath: String, onBack: () -> Unit) {
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
-                    state.visibleEntries.isEmpty() -> {
+                    visibleEntries.isEmpty() -> {
                         EmptyState(
                             icon = if (state.query.isNotBlank()) Icons.Rounded.Search else Icons.Rounded.FolderOpen,
                             title = if (state.query.isNotBlank()) "Ничего не найдено" else "Папка пуста",
@@ -479,7 +482,7 @@ fun LocalBrowserScreen(initialPath: String, onBack: () -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(state.visibleEntries, key = { it.path }) { entry ->
+                            items(visibleEntries, key = { it.path }) { entry ->
                                 val isSelected = entry.path in state.selected
                                 val gridLeading: (@Composable () -> Unit)? = if (
                                     entry.kind == FileKind.IMAGE || entry.kind == FileKind.VIDEO || entry.kind == FileKind.APK
@@ -530,7 +533,7 @@ fun LocalBrowserScreen(initialPath: String, onBack: () -> Unit) {
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 96.dp),
                         ) {
-                            items(state.visibleEntries, key = { it.path }) { entry ->
+                            items(visibleEntries, key = { it.path }) { entry ->
                                 val isSelected = entry.path in state.selected
                                 val leading: (@Composable () -> Unit)? = if (
                                     entry.kind == FileKind.IMAGE || entry.kind == FileKind.VIDEO || entry.kind == FileKind.APK
