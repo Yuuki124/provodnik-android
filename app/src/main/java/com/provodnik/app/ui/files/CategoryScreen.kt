@@ -461,7 +461,7 @@ fun CategoryScreen(
             text = {
                 Column {
                     Text(
-                        "Выберите компьютер в сети:",
+                        "Выберите компьютер. Если он не в сети, файлы встанут в очередь и отправятся при подключении:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

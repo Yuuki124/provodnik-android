@@ -124,6 +124,87 @@ class ConnectionStore(context: Context) {
 
     fun deletePc(id: String) {
         writePc(pcConnections().filterNot { it.id == id })
+        prefs.edit().remove("pc_cache_$id").apply()
+    }
+
+    // ---------- Кэш данных ПК для работы без связи ----------
+
+    fun pcCache(id: String): PcCache {
+        val raw = prefs.getString("pc_cache_$id", null) ?: return PcCache()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return PcCache()
+        var info: PcInfo? = null
+        obj.optJSONObject("info")?.let { infoObj ->
+            val roots = ArrayList<PcRoot>()
+            infoObj.optJSONArray("roots")?.let { array ->
+                for (i in 0 until array.length()) {
+                    val root = array.optJSONObject(i) ?: continue
+                    val path = root.optString("path")
+                    if (path.isNotBlank()) {
+                        roots += PcRoot(root.optString("name").ifBlank { path }, path)
+                    }
+                }
+            }
+            info = PcInfo(
+                pcName = infoObj.optString("pcName").ifBlank { "Компьютер" },
+                receiveDir = infoObj.optString("receiveDir"),
+                home = infoObj.optString("home"),
+                roots = roots,
+            )
+        }
+        val inbox = ArrayList<PcInboxItem>()
+        obj.optJSONArray("inbox")?.let { array ->
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val name = item.optString("name")
+                if (name.isNotBlank()) {
+                    inbox += PcInboxItem(item.optLong("id"), name, item.optLong("size"))
+                }
+            }
+        }
+        val seen = HashSet<Long>()
+        obj.optJSONArray("seenInboxIds")?.let { array ->
+            for (i in 0 until array.length()) seen += array.optLong(i)
+        }
+        return PcCache(info = info, inbox = inbox, seenInboxIds = seen)
+    }
+
+    fun savePcInfo(id: String, info: PcInfo) {
+        writePcCache(id, pcCache(id).copy(info = info))
+    }
+
+    fun savePcInbox(id: String, inbox: List<PcInboxItem>) {
+        writePcCache(id, pcCache(id).copy(inbox = inbox))
+    }
+
+    fun savePcSeenInboxIds(id: String, ids: Set<Long>) {
+        writePcCache(id, pcCache(id).copy(seenInboxIds = ids))
+    }
+
+    private fun writePcCache(id: String, cache: PcCache) {
+        val obj = JSONObject()
+        cache.info?.let { info ->
+            val roots = JSONArray()
+            for (root in info.roots) {
+                roots.put(JSONObject().put("name", root.name).put("path", root.path))
+            }
+            obj.put(
+                "info",
+                JSONObject()
+                    .put("pcName", info.pcName)
+                    .put("receiveDir", info.receiveDir)
+                    .put("home", info.home)
+                    .put("roots", roots),
+            )
+        }
+        val inbox = JSONArray()
+        for (item in cache.inbox) {
+            inbox.put(JSONObject().put("id", item.id).put("name", item.name).put("size", item.size))
+        }
+        obj.put("inbox", inbox)
+        val seen = JSONArray()
+        for (itemId in cache.seenInboxIds) seen.put(itemId)
+        obj.put("seenInboxIds", seen)
+        prefs.edit().putString("pc_cache_$id", obj.toString()).apply()
     }
 
     private fun writePc(list: List<PcConnection>) {

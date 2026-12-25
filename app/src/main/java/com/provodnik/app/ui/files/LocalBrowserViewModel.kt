@@ -13,8 +13,6 @@ import com.provodnik.app.data.joinLocalPath
 import com.provodnik.app.data.sortFileItems
 import com.provodnik.app.data.uniqueNameIn
 import com.provodnik.app.data.validateFileName
-import com.provodnik.app.network.PcLinkClient
-import com.provodnik.app.network.PcLinkException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +21,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileInputStream
 
 data class LocalUiState(
     val currentPath: String,
@@ -502,46 +499,42 @@ class LocalBrowserViewModel(
             return
         }
         viewModelScope.launch {
-            val taskId = transfers.start("Отправка на ПК «${connection.name}»", "Подключение…")
-            try {
-                val info = withContext(Dispatchers.IO) {
-                    PcLinkClient.hello(connection, store.deviceId, store.deviceName)
-                }
-                var sent = 0
-                var failed = 0
-                var lastError: String? = null
-                for (file in files) {
-                    transfers.detail(taskId, "Отправка: ${file.name}")
-                    try {
-                        withContext(Dispatchers.IO) {
-                            FileInputStream(file).use { input ->
-                                PcLinkClient.upload(connection, info.receiveDir, file.name, input, file.length()) { done, total ->
-                                    transfers.progress(taskId, done, total, "Отправка: ${file.name}")
-                                }
-                            }
+            val dir = store.pcCache(connection.id).info?.receiveDir.orEmpty()
+            val taskId = transfers.start(
+                title = if (files.size == 1) "Подготовка к отправке на ПК: ${files[0].name}" else "Подготовка файлов к отправке: ${files.size}",
+                detail = "Подготовка…",
+            )
+            var queued = 0
+            var failed = 0
+            var lastError: String? = null
+            for (file in files) {
+                transfers.detail(taskId, "Подготовка: ${file.name}")
+                try {
+                    withContext(Dispatchers.IO) {
+                        container.uploads.enqueueFromFile(connection.id, dir, file) { done, total ->
+                            transfers.progress(taskId, done, total, "Подготовка: ${file.name}")
                         }
-                        sent++
-                    } catch (e: PcLinkException) {
-                        failed++
-                        lastError = e.message
-                    } catch (e: Throwable) {
-                        failed++
-                        lastError = e.message ?: "Ошибка отправки"
                     }
+                    queued++
+                } catch (e: Throwable) {
+                    failed++
+                    lastError = e.message ?: "Не удалось прочитать файл"
                 }
-                if (failed == 0) {
-                    transfers.finish(taskId)
-                    messenger.show("Отправлено на ПК: $sent")
-                } else {
-                    val detail = "Отправлено: $sent, ошибок: $failed. ${lastError ?: ""}".trim()
-                    transfers.finish(taskId, detail)
-                    messenger.show("Не все файлы отправлены: $failed")
-                }
-            } catch (e: Throwable) {
-                val message = (e as? PcLinkException)?.message ?: e.message ?: "Нет связи с компьютером"
-                transfers.finish(taskId, message)
-                messenger.show("Не удалось отправить на ПК: $message")
             }
+            if (failed == 0) {
+                transfers.finish(taskId)
+            } else {
+                transfers.finish(taskId, "Добавлено: $queued, ошибок: $failed. ${lastError ?: ""}".trim())
+            }
+            if (queued > 0) {
+                val online = container.pcService.runtimes.value[connection.id]?.online == true
+                messenger.show(
+                    if (online) "Файлы добавлены в очередь на отправку: $queued"
+                    else "Нет связи с ПК. Файлы сохранены в очередь и отправятся при подключении: $queued",
+                )
+                if (online) container.pcService.kickUploads(connection.id)
+            }
+            if (failed > 0) messenger.show("Не все файлы добавлены в очередь: $failed")
         }
     }
 }

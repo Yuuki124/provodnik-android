@@ -9,11 +9,11 @@ import com.provodnik.app.data.FileActions
 import com.provodnik.app.data.PcConnection
 import com.provodnik.app.data.PcInboxItem
 import com.provodnik.app.data.PcInfo
+import com.provodnik.app.data.PendingUpload
 import com.provodnik.app.data.PropertiesState
 import com.provodnik.app.data.RemoteEntry
 import com.provodnik.app.data.SortKey
 import com.provodnik.app.data.documentName
-import com.provodnik.app.data.documentSize
 import com.provodnik.app.data.formatBytes
 import com.provodnik.app.data.mimeTypeFor
 import com.provodnik.app.data.sanitizeDownloadName
@@ -73,6 +73,16 @@ class PcBrowserViewModel(
                         if (start.isNotBlank()) loadInternal(start)
                     }
                 }
+            }
+        }
+        viewModelScope.launch {
+            var previousIds = container.uploads.itemsFor(connection.id).map { it.id }.toSet()
+            container.uploads.pending.collect { list ->
+                val currentIds = list.filter { it.connectionId == connection.id }.map { it.id }.toSet()
+                if (previousIds.any { it !in currentIds } && service.runtimes.value[connection.id]?.online == true) {
+                    refresh()
+                }
+                previousIds = currentIds
             }
         }
     }
@@ -242,46 +252,54 @@ class PcBrowserViewModel(
 
     fun uploadUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val dir = _state.value.currentPath
-        if (dir.isBlank()) {
-            messenger.show("Дождитесь подключения к компьютеру")
-            return
-        }
+        val dir = _state.value.currentPath.ifBlank { _state.value.info?.receiveDir.orEmpty() }
         viewModelScope.launch {
             val taskId = transfers.start(
-                title = if (uris.size == 1) "Загрузка на ПК: ${documentName(context, uris[0])}" else "Загрузка на ПК: ${uris.size} файлов",
+                title = if (uris.size == 1) "Подготовка к отправке на ПК: ${documentName(context, uris[0])}" else "Подготовка файлов к отправке: ${uris.size}",
                 detail = "Подготовка…",
             )
-            var uploaded = 0
+            var queued = 0
             var failed = 0
             var lastError: String? = null
             for (uri in uris) {
                 val name = documentName(context, uri)
-                val size = documentSize(context, uri)
-                transfers.detail(taskId, "Загрузка: $name")
+                transfers.detail(taskId, "Подготовка: $name")
                 try {
-                    val input = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri) }
-                        ?: throw IOException("Не удалось открыть файл")
-                    input.use { stream ->
-                        PcLinkClient.upload(connection, dir, name, stream, size) { done, total ->
-                            transfers.progress(taskId, done, total, "Загрузка: $name")
+                    withContext(Dispatchers.IO) {
+                        container.uploads.enqueueFromUri(connection.id, dir, uri, name) { done, total ->
+                            transfers.progress(taskId, done, total, "Подготовка: $name")
                         }
                     }
-                    uploaded++
+                    queued++
                 } catch (error: Throwable) {
                     failed++
-                    lastError = (error as? PcLinkException)?.message ?: error.message ?: "Ошибка загрузки"
+                    lastError = error.message ?: "Не удалось прочитать файл"
                 }
             }
             if (failed == 0) {
                 transfers.finish(taskId)
-                messenger.show("Загружено на ПК: $uploaded")
             } else {
-                transfers.finish(taskId, "Загружено: $uploaded, ошибок: $failed. ${lastError ?: ""}".trim())
-                messenger.show("Не все файлы загружены: $failed")
+                transfers.finish(taskId, "Добавлено: $queued, ошибок: $failed. ${lastError ?: ""}".trim())
+                messenger.show("Не все файлы добавлены в очередь: $failed")
             }
-            refresh()
+            if (queued > 0) {
+                val online = service.runtimes.value[connection.id]?.online == true
+                messenger.show(
+                    if (online) "Файлы добавлены в очередь на отправку: $queued"
+                    else "Нет связи с ПК. Файлы сохранены в очередь и отправятся при подключении: $queued",
+                )
+                if (online) service.kickUploads(connection.id)
+            }
         }
+    }
+
+    fun retryUpload(item: PendingUpload) {
+        container.uploads.clearError(item.id)
+        service.kickUploads(connection.id)
+    }
+
+    fun cancelUpload(item: PendingUpload) {
+        container.uploads.remove(item.id)
     }
 
     fun renamePhone(rawName: String) {

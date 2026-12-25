@@ -113,6 +113,7 @@ fun NetworkScreen(
     val container = LocalContainer.current
     val scope = rememberCoroutineScope()
     val runtimes by container.pcService.runtimes.collectAsState()
+    val pendingUploads by container.uploads.pending.collectAsState()
     var smbList by remember { mutableStateOf(container.store.smbConnections()) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -336,6 +337,14 @@ fun NetworkScreen(
                                         text = "Входящие с ПК: ${runtime.inbox.size}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                val pendingForPc = pendingUploads.count { it.connectionId == pc.id }
+                                if (pendingForPc > 0) {
+                                    Text(
+                                        text = "Ожидают отправки на ПК: $pendingForPc",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.tertiary,
                                     )
                                 }
                             }

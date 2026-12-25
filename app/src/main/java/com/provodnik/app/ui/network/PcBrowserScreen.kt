@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.provodnik.app.data.PcInboxItem
+import com.provodnik.app.data.PendingUpload
 import com.provodnik.app.data.fileKind
 import com.provodnik.app.data.formatBytes
 import com.provodnik.app.ui.components.ConfirmDialog
@@ -148,6 +150,65 @@ private fun ErrorBanner(text: String, buttonText: String, onButton: () -> Unit) 
 }
 
 @Composable
+private fun PendingUploadsCard(
+    items: List<PendingUpload>,
+    online: Boolean,
+    onRetry: (PendingUpload) -> Unit,
+    onRemove: (PendingUpload) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(10.dp),
+    ) {
+        Text(
+            text = "Ожидают отправки на ПК: ${items.size}" + if (online) "" else " · ждём связь",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        for (item in items) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val status = when {
+                        item.error != null -> "ошибка: ${item.error}"
+                        online -> "отправляется…"
+                        else -> "отправится при подключении"
+                    }
+                    Text(
+                        text = "${formatBytes(item.size)} · $status",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.error != null && online) {
+                    IconButton(onClick = { onRetry(item) }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Повторить")
+                    }
+                }
+                IconButton(onClick = { onRemove(item) }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Убрать из очереди")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PcFilesTab(
     state: PcBrowserState,
     runtimeOnline: Boolean,
@@ -203,20 +264,30 @@ private fun PcFilesTab(
                     Icon(Icons.Rounded.Refresh, contentDescription = "Обновить")
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilledTonalButton(
+                onClick = onUploadClick,
+                enabled = runtimeExists,
             ) {
-                FilledTonalButton(
-                    onClick = onUploadClick,
-                    enabled = runtimeOnline && state.currentPath.isNotBlank(),
-                ) {
-                    Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Загрузить файлы на ПК")
-                }
+                Icon(Icons.Rounded.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Загрузить файлы на ПК")
+            }
+            if (runtimeExists && !runtimeOnline) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "файлы встанут в очередь",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Box(
@@ -394,6 +465,8 @@ fun PcBrowserScreen(connectionId: String, onBack: () -> Unit) {
     val properties by vm.properties.collectAsState()
     val runtimes by container.pcService.runtimes.collectAsState()
     val runtime = runtimes[connectionId]
+    val pendingAll by container.uploads.pending.collectAsState()
+    val pendingUploads = pendingAll.filter { it.connectionId == connectionId }
 
     var tabInbox by remember { mutableStateOf(false) }
     var menuForPath by remember { mutableStateOf<String?>(null) }
@@ -495,6 +568,15 @@ fun PcBrowserScreen(connectionId: String, onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+
+            if (pendingUploads.isNotEmpty()) {
+                PendingUploadsCard(
+                    items = pendingUploads,
+                    online = runtime?.online == true,
+                    onRetry = vm::retryUpload,
+                    onRemove = vm::cancelUpload,
+                )
             }
 
             Row(

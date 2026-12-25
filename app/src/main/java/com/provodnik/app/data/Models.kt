@@ -142,6 +142,25 @@ data class PcInboxItem(
     val size: Long,
 )
 
+/** Файл, сохранённый на телефоне и ожидающий отправки на ПК. */
+data class PendingUpload(
+    val id: String,
+    val connectionId: String,
+    val dir: String,
+    val name: String,
+    val size: Long,
+    val localPath: String,
+    val createdAt: Long,
+    val error: String? = null,
+)
+
+/** Кэш данных ПК для работы без связи: папки, входящие и уже показанные файлы. */
+data class PcCache(
+    val info: PcInfo? = null,
+    val inbox: List<PcInboxItem> = emptyList(),
+    val seenInboxIds: Set<Long> = emptySet(),
+)
+
 data class PcRuntime(
     val connection: PcConnection,
     val online: Boolean = false,

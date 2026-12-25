@@ -7,6 +7,7 @@ import com.provodnik.app.data.LocalRepository
 import com.provodnik.app.data.QrBus
 import com.provodnik.app.data.TransferManager
 import com.provodnik.app.data.UiMessenger
+import com.provodnik.app.data.UploadQueueStore
 import com.provodnik.app.network.PcLinkService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +21,9 @@ class AppContainer(context: Context) {
     val clipboard = ClipboardStore()
     val messenger = UiMessenger()
     val qrBus = QrBus()
+    val uploads = UploadQueueStore(appContext)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val pcService = PcLinkService(store, messenger, scope)
+    val pcService = PcLinkService(store, messenger, scope, uploads, transfers)
 
     init {
         pcService.start()
