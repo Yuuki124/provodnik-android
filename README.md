@@ -23,7 +23,7 @@
 
 ## Установка
 
-1. Скачайте `Provodnik-Android-0.1.3.apk` из раздела [Releases](https://github.com/Yuuki124/provodnik-android/releases).
+1. Скачайте `Provodnik-Android-0.1.5.apk` из раздела [Releases](https://github.com/Yuuki124/provodnik-android/releases).
 2. Разрешите установку из неизвестных источников и установите APK.
 3. При первом запуске выдайте Проводнику доступ ко всем файлам: без него Android не даст просматривать папки и выполнять операции с файлами.
 

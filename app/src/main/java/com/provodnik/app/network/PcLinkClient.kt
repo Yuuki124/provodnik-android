@@ -13,21 +13,33 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.X509TrustManager
 
 class PcLinkException(message: String, val status: Int? = null) : Exception(message)
 
 /**
- * Клиент протокола обмена с десктопным Проводником (phone_link.rs).
- * Использует те же эндпоинты, что и веб-версия: /api/hello, /api/list, /api/download,
- * /api/upload, /api/inbox, /api/outbox/file.
+ * Клиент защищённого протокола обмена с десктопным Проводником (phone_link.rs).
+ * Соединение идёт только по HTTPS и проверяется по SHA-256 отпечатку сертификата
+ * компьютера; каждый запрос подписан логином/паролем компьютера и телефона.
  */
 object PcLinkClient {
-    private const val CONNECT_TIMEOUT = 5000
+    private const val CONNECT_TIMEOUT = 8000
     private const val READ_TIMEOUT = 30000
     private const val UPLOAD_READ_TIMEOUT = 180000
+
+    private val sslCache = ConcurrentHashMap<String, SSLContext>()
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
@@ -36,28 +48,77 @@ object PcLinkClient {
         endpoint: String,
         params: Map<String, String?> = emptyMap(),
     ): URL {
-        val base = conn.baseUrl.trimEnd('/')
-        val query = buildString {
-            append("token=").append(encode(conn.token))
-            for ((key, value) in params) {
-                if (value != null) append('&').append(encode(key)).append('=').append(encode(value))
-            }
-        }
-        return URL("$base$endpoint?$query")
+        val base = conn.baseUrl.trim().trimEnd('/')
+        val query = params.entries
+            .filter { it.value != null }
+            .joinToString("&") { (key, value) -> "${encode(key)}=${encode(value.orEmpty())}" }
+        val suffix = if (query.isEmpty()) "" else "?$query"
+        return URL("$base${endpoint}$suffix")
     }
 
-    private fun open(url: URL, method: String, readTimeout: Int = READ_TIMEOUT): HttpURLConnection {
-        val connection = url.openConnection() as HttpURLConnection
+    private fun certificateFingerprint(cert: X509Certificate): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sslContextFor(fingerprint: String): SSLContext {
+        val expected = PcLinkParser.normalizeFingerprint(fingerprint)
+        if (expected.length !in 16..64) {
+            throw PcLinkException("Не указан отпечаток сертификата компьютера")
+        }
+        return sslCache.getOrPut(expected) {
+            val trustManager = object : X509TrustManager {
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                    val cert = chain.firstOrNull()
+                        ?: throw CertificateException("Компьютер не прислал сертификат")
+                    val actual = certificateFingerprint(cert)
+                    if (!actual.startsWith(expected)) {
+                        throw CertificateException("Сертификат компьютера не совпадает с отпечатком")
+                    }
+                }
+
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            SSLContext.getInstance("TLS").apply {
+                init(null, arrayOf(trustManager), SecureRandom())
+            }
+        }
+    }
+
+    private fun open(
+        conn: PcConnection,
+        url: URL,
+        method: String,
+        readTimeout: Int = READ_TIMEOUT,
+    ): HttpsURLConnection {
+        if (url.protocol.lowercase() != "https") {
+            throw PcLinkException("Требуется защищённое подключение HTTPS")
+        }
+        if (conn.login.isBlank() || conn.password.isBlank()) {
+            throw PcLinkException("Не указан логин или пароль компьютера")
+        }
+        if (conn.phoneLogin.isBlank() || conn.phonePassword.isBlank()) {
+            throw PcLinkException("Не заданы логин и пароль этого телефона")
+        }
+        val connection = url.openConnection() as HttpsURLConnection
+        connection.sslSocketFactory = sslContextFor(conn.fingerprint).socketFactory
+        connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
         connection.requestMethod = method
         connection.connectTimeout = CONNECT_TIMEOUT
         connection.readTimeout = readTimeout
         connection.useCaches = false
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", "application/json")
+        val basic = Base64.getEncoder()
+            .encodeToString("${conn.login}:${conn.password}".toByteArray(Charsets.UTF_8))
+        connection.setRequestProperty("Authorization", "Basic $basic")
+        connection.setRequestProperty("X-Phone-Login", conn.phoneLogin)
+        connection.setRequestProperty("X-Phone-Password", conn.phonePassword)
         return connection
     }
 
-    private fun errorFor(connection: HttpURLConnection, status: Int): PcLinkException {
+    private fun errorFor(connection: HttpsURLConnection, status: Int): PcLinkException {
         val body = runCatching {
             connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
         }.getOrNull()
@@ -65,7 +126,8 @@ object PcLinkClient {
             body?.let { JSONObject(it).optString("error") }
         }.getOrNull()?.takeIf { it.isNotBlank() }
         val message = when {
-            status == 403 -> "Неверный код подключения"
+            status == 401 -> serverMessage ?: "Неверный логин или пароль"
+            status == 403 -> serverMessage ?: "Доступ запрещён"
             serverMessage != null -> serverMessage
             status == 404 -> "Не найдено на компьютере"
             else -> "Ошибка связи с компьютером (код $status)"
@@ -76,22 +138,26 @@ object PcLinkClient {
     private fun mapError(error: Throwable): PcLinkException = when (error) {
         is PcLinkException -> error
         is java.net.SocketTimeoutException -> PcLinkException(
-            "Компьютер не отвечает. Проверьте, что Проводник запущен, а устройства в одной сети Wi-Fi.",
+            "Компьютер не отвечает. Проверьте интернет, что Проводник запущен и порт открыт на роутере.",
         )
         is java.net.ConnectException -> PcLinkException(
-            "Не удалось подключиться к компьютеру. Проверьте адрес, что Проводник запущен и доступ разрешён брандмауэром Windows.",
+            "Не удалось подключиться к компьютеру. Проверьте адрес, интернет и проброс порта на роутере.",
+        )
+        is SSLException -> PcLinkException(
+            "Не удалось установить защищённое соединение. Проверьте отпечаток сертификата и адрес компьютера.",
         )
         is java.net.UnknownHostException -> PcLinkException("Адрес компьютера не найден")
         else -> PcLinkException(error.message?.takeIf { it.isNotBlank() } ?: "Ошибка сети")
     }
 
     private fun requestJson(
+        conn: PcConnection,
         url: URL,
         method: String = "GET",
         readTimeout: Int = READ_TIMEOUT,
-        writeBody: ((HttpURLConnection) -> Unit)? = null,
+        writeBody: ((HttpsURLConnection) -> Unit)? = null,
     ): JSONObject {
-        val connection = open(url, method, readTimeout)
+        val connection = open(conn, url, method, readTimeout)
         try {
             if (writeBody != null) {
                 connection.doOutput = true
@@ -117,6 +183,7 @@ object PcLinkClient {
     suspend fun hello(conn: PcConnection, deviceId: String, deviceName: String): PcInfo =
         withContext(Dispatchers.IO) {
             val json = requestJson(
+                conn,
                 buildUrl(conn, "/api/hello", mapOf("id" to deviceId, "name" to deviceName)),
             )
             val roots = ArrayList<PcRoot>()
@@ -137,7 +204,7 @@ object PcLinkClient {
         }
 
     suspend fun list(conn: PcConnection, path: String): PcList = withContext(Dispatchers.IO) {
-        val json = requestJson(buildUrl(conn, "/api/list", mapOf("path" to path)))
+        val json = requestJson(conn, buildUrl(conn, "/api/list", mapOf("path" to path)))
         val entries = ArrayList<RemoteEntry>()
         json.optJSONArray("entries")?.let { array ->
             for (i in 0 until array.length()) {
@@ -165,6 +232,7 @@ object PcLinkClient {
     suspend fun inbox(conn: PcConnection, deviceId: String): List<PcInboxItem> =
         withContext(Dispatchers.IO) {
             val json = requestJson(
+                conn,
                 buildUrl(conn, "/api/inbox", mapOf("device" to deviceId)),
             )
             val items = ArrayList<PcInboxItem>()
@@ -205,7 +273,7 @@ object PcLinkClient {
         out: OutputStream,
         onProgress: (Long, Long) -> Unit,
     ) {
-        streamGet(buildUrl(conn, "/api/download", mapOf("path" to remotePath)), out, onProgress)
+        streamGet(conn, buildUrl(conn, "/api/download", mapOf("path" to remotePath)), out, onProgress)
     }
 
     fun downloadOutboxBlocking(
@@ -216,14 +284,20 @@ object PcLinkClient {
         onProgress: (Long, Long) -> Unit,
     ) {
         streamGet(
+            conn,
             buildUrl(conn, "/api/outbox/file", mapOf("id" to itemId.toString(), "device" to deviceId)),
             out,
             onProgress,
         )
     }
 
-    private fun streamGet(url: URL, out: OutputStream, onProgress: (Long, Long) -> Unit) {
-        val connection = open(url, "GET")
+    private fun streamGet(
+        conn: PcConnection,
+        url: URL,
+        out: OutputStream,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        val connection = open(conn, url, "GET")
         try {
             val status = connection.responseCode
             if (status !in 200..299) throw errorFor(connection, status)
@@ -258,7 +332,7 @@ object PcLinkClient {
         onProgress: (Long, Long) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         val url = buildUrl(conn, "/api/upload", mapOf("dir" to dir, "name" to name))
-        val connection = open(url, "PUT", UPLOAD_READ_TIMEOUT)
+        val connection = open(conn, url, "PUT", UPLOAD_READ_TIMEOUT)
         try {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/octet-stream")

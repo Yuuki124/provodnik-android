@@ -88,7 +88,9 @@ import java.util.UUID
 
 private data class PcDialogState(
     val address: String = "",
-    val code: String = "",
+    val login: String = "",
+    val password: String = "",
+    val fingerprint: String = "",
     val error: String? = null,
     val busy: Boolean = false,
 )
@@ -138,9 +140,14 @@ fun NetworkScreen(
         val text = container.qrBus.consume() ?: return@LaunchedEffect
         val parsed = PcLinkParser.parseQr(text)
         if (parsed == null) {
-            container.messenger.show("QR-код не похож на код подключения Проводника")
+            container.messenger.show("QR-код не похож на защищённую ссылку Проводника")
         } else {
-            pcDialog = PcDialogState(address = parsed.baseUrl, code = parsed.token)
+            pcDialog = PcDialogState(
+                address = parsed.baseUrl,
+                login = parsed.login,
+                password = parsed.password,
+                fingerprint = parsed.fingerprint,
+            )
         }
     }
 
@@ -175,34 +182,58 @@ fun NetworkScreen(
     fun submitPc() {
         val dialog = pcDialog ?: return
         if (dialog.busy) return
-        val parsed = PcLinkParser.fromManualInput(dialog.address, dialog.code)
+        val parsed = PcLinkParser.fromManualInput(
+            dialog.address,
+            dialog.login,
+            dialog.password,
+            dialog.fingerprint,
+        )
         if (parsed == null) {
-            pcDialog = dialog.copy(error = "Укажите адрес компьютера и код подключения")
+            pcDialog = dialog.copy(
+                error = "Укажите HTTPS-адрес, логин, пароль и отпечаток сертификата (не короче 16 hex-символов)",
+            )
             return
         }
         pcDialog = dialog.copy(busy = true, error = null)
         scope.launch {
-            val temp = PcConnection(id = "pending", name = "Компьютер", baseUrl = parsed.baseUrl, token = parsed.token)
+            val temp = PcConnection(
+                id = "pending",
+                name = "Компьютер",
+                baseUrl = parsed.baseUrl,
+                login = parsed.login,
+                password = parsed.password,
+                fingerprint = parsed.fingerprint,
+                phoneLogin = container.store.phoneLogin,
+                phonePassword = container.store.phonePassword,
+            )
             try {
                 val info = PcLinkClient.hello(temp, container.store.deviceId, container.store.deviceName)
                 val all = container.store.pcConnections()
                 val existing = all.firstOrNull { info.pcId.isNotBlank() && it.pcId == info.pcId }
-                    ?: all.firstOrNull { it.baseUrl == parsed.baseUrl && it.token == parsed.token }
+                    ?: all.firstOrNull { it.baseUrl == parsed.baseUrl && it.login == parsed.login }
                     ?: all.firstOrNull { it.baseUrl == parsed.baseUrl }
                 val connection = if (existing != null) {
                     existing.copy(
                         name = info.pcName,
                         baseUrl = parsed.baseUrl,
-                        token = parsed.token,
+                        login = parsed.login,
+                        password = parsed.password,
+                        fingerprint = parsed.fingerprint,
                         pcId = info.pcId.ifBlank { existing.pcId },
+                        phoneLogin = container.store.phoneLogin,
+                        phonePassword = container.store.phonePassword,
                     )
                 } else {
                     PcConnection(
                         id = UUID.randomUUID().toString(),
                         name = info.pcName,
                         baseUrl = parsed.baseUrl,
-                        token = parsed.token,
+                        login = parsed.login,
+                        password = parsed.password,
+                        fingerprint = parsed.fingerprint,
                         pcId = info.pcId,
+                        phoneLogin = container.store.phoneLogin,
+                        phonePassword = container.store.phonePassword,
                     )
                 }
                 if (info.pcId.isNotBlank()) container.uploads.rebind(connection, info.pcId)
@@ -298,7 +329,7 @@ fun NetworkScreen(
                     val list = runtimes.values.sortedBy { it.connection.name.lowercase() }
                     if (list.isEmpty()) {
                         Text(
-                            "Подключите телефон к Проводнику на компьютере, чтобы передавать файлы по Wi-Fi без кабеля и браузера.",
+                            "Подключите телефон к Проводнику на компьютере, чтобы передавать файлы через интернет по защищённому каналу.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -306,8 +337,8 @@ fun NetworkScreen(
                     for (runtime in list) {
                         val pc = runtime.connection
                         val status = when {
-                            runtime.authError -> "Код устарел — подключите заново"
-                            runtime.online -> "в сети · ${pc.baseUrl}"
+                            runtime.authError -> "Неверный логин или пароль — подключите заново"
+                            runtime.online -> "на связи · ${pc.baseUrl}"
                             else -> "не в сети · ${pc.baseUrl}"
                         }
                         Row(
@@ -431,10 +462,10 @@ fun NetworkScreen(
                             Spacer(Modifier.width(6.dp))
                             Text("QR-код")
                         }
-                        OutlinedButton(onClick = { pcDialog = PcDialogState(address = "", code = "") }) {
+                        OutlinedButton(onClick = { pcDialog = PcDialogState() }) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Ввести код")
+                            Text("Ввести данные")
                         }
                     }
                     if (discovered.isNotEmpty()) {
@@ -464,15 +495,23 @@ fun NetworkScreen(
                                         )
                                     }
                                     FilledTonalButton(onClick = {
-                                        pcDialog = PcDialogState(address = "http://${item.host}:${item.port}/", code = "")
+                                        pcDialog = PcDialogState(
+                                            address = "${item.scheme}://${item.host}:${item.port}/",
+                                            fingerprint = item.fingerprint,
+                                        )
                                     }) { Text("Подключить") }
                                 }
                             }
                         }
                     }
                     Text(
-                        "На компьютере откройте Проводник → «Обмен с телефоном»: там показаны QR-код, адрес и код подключения. Устройства должны быть в одной сети Wi-Fi.",
+                        "Компьютер и телефон могут быть в разных сетях — главное, чтобы был интернет. На компьютере откройте Проводник → «Обмен с телефоном»: там показаны QR-код, адрес, логин, пароль и отпечаток сертификата. Соединение защищено TLS и проверяется по отпечатку.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Этот телефон: логин ${container.store.phoneLogin} · пароль ${container.store.phonePassword}",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -597,9 +636,13 @@ fun NetworkScreen(
             onDismissRequest = { if (!dialog.busy) pcDialog = null },
             title = { Text("Подключение к ПК") },
             text = {
-                Column {
+                Column(
+                    Modifier
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     Text(
-                        "Откройте на компьютере «Обмен с телефоном» и введите адрес и код оттуда. Можно вставить полную ссылку из QR-кода в поле адреса.",
+                        "Откройте на компьютере «Обмен с телефоном» и отсканируйте QR-код либо введите адрес, логин, пароль и отпечаток оттуда. Можно вставить полную ссылку-приглашение в поле адреса.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -607,24 +650,43 @@ fun NetworkScreen(
                     OutlinedTextField(
                         value = dialog.address,
                         onValueChange = { pcDialog = pcDialog?.copy(address = it, error = null) },
-                        label = { Text("Адрес компьютера") },
-                        placeholder = { Text("192.168.1.10:38473") },
+                        label = { Text("Адрес компьютера (HTTPS)") },
+                        placeholder = { Text("https://203.0.113.5:38473/") },
                         singleLine = true,
                         enabled = !dialog.busy,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = dialog.code,
-                        onValueChange = { pcDialog = pcDialog?.copy(code = it, error = null) },
-                        label = { Text("Код подключения") },
-                        placeholder = { Text("ABCD2345") },
+                        value = dialog.login,
+                        onValueChange = { pcDialog = pcDialog?.copy(login = it, error = null) },
+                        label = { Text("Логин компьютера") },
+                        placeholder = { Text("pc-abcdefgh") },
                         singleLine = true,
                         enabled = !dialog.busy,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            keyboardType = KeyboardType.Ascii,
-                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = dialog.password,
+                        onValueChange = { pcDialog = pcDialog?.copy(password = it, error = null) },
+                        label = { Text("Пароль компьютера") },
+                        singleLine = true,
+                        enabled = !dialog.busy,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = dialog.fingerprint,
+                        onValueChange = { pcDialog = pcDialog?.copy(fingerprint = it, error = null) },
+                        label = { Text("Отпечаток сертификата (SHA-256)") },
+                        placeholder = { Text("64 hex-символа") },
+                        singleLine = true,
+                        enabled = !dialog.busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (dialog.error != null) {

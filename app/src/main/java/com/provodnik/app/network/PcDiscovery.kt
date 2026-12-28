@@ -71,6 +71,8 @@ object PcDiscovery {
                 host = host,
                 port = port,
                 pcId = json.optString("pc_id"),
+                scheme = json.optString("scheme").ifBlank { "https" },
+                fingerprint = PcLinkParser.normalizeFingerprint(json.optString("fp")),
             )
         }.getOrNull()
     }

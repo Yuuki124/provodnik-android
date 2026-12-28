@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapVert
@@ -316,6 +317,12 @@ fun AppBottomBar(current: String, onNavigate: (String) -> Unit) {
             onClick = { onNavigate("network") },
             icon = { Icon(Icons.Rounded.Lan, contentDescription = null) },
             label = { Text("Сеть") },
+        )
+        NavigationBarItem(
+            selected = current == "settings",
+            onClick = { onNavigate("settings") },
+            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+            label = { Text("Настройки") },
         )
     }
 }

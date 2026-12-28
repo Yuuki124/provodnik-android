@@ -198,7 +198,13 @@ class PcBrowserViewModel(
                     messenger.show("Файл загружен, но нет приложения для его открытия")
                 }
             } catch (error: Throwable) {
-                val message = (error as? PcLinkException)?.message ?: error.message ?: "Ошибка скачивания"
+                val linkError = error as? PcLinkException
+                val message = when {
+                    linkError?.status == 404 -> "Файл больше недоступен на компьютере"
+                    linkError?.message != null -> linkError.message
+                    error.message != null -> error.message
+                    else -> "Ошибка скачивания"
+                }
                 transfers.finish(taskId, message)
                 messenger.show("Не удалось открыть файл: $message")
             }

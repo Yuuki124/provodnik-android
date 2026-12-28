@@ -163,8 +163,8 @@ class PcLinkService(
                 sent++
             } catch (error: PcLinkException) {
                 lastError = error.message
-                if (error.status == null || error.status == 403) {
-                    // Нет связи или устарел код: файл остаётся в очереди до следующего подключения.
+                if (error.status == null || error.status == 401) {
+                    // Нет связи или неверные данные подключения: файл остаётся в очереди до следующего подключения.
                     interrupted = true
                     break
                 }
@@ -219,10 +219,18 @@ class PcLinkService(
                 result.name == connection.name
             }
         } ?: return false
-        val newUrl = "http://${match.host}:${match.port}/"
+        val scheme = match.scheme.ifBlank { "https" }
+        val newUrl = "$scheme://${match.host}:${match.port}/"
         val newPcId = match.pcId.ifBlank { connection.pcId }
-        if (newUrl == connection.baseUrl && newPcId == connection.pcId) return false
-        val updated = connection.copy(baseUrl = newUrl, pcId = newPcId)
+        val newFingerprint = match.fingerprint.ifBlank { connection.fingerprint }
+        if (newUrl == connection.baseUrl && newPcId == connection.pcId && newFingerprint == connection.fingerprint) {
+            return false
+        }
+        val updated = connection.copy(
+            baseUrl = newUrl,
+            pcId = newPcId,
+            fingerprint = newFingerprint,
+        )
         store.savePc(updated)
         if (newPcId.isNotBlank()) uploads.rebind(updated, newPcId)
         return true
@@ -277,7 +285,7 @@ class PcLinkService(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: com.provodnik.app.network.PcLinkException) {
-                val auth = error.status == 403
+                val auth = error.status == 401
                 _runtimes.update { current ->
                     val old = current[connectionId] ?: return@update current
                     current + (connectionId to old.copy(connection = connection, online = false, authError = auth))

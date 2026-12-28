@@ -55,6 +55,49 @@ class ConnectionStore(context: Context) {
         get() = prefs.getBoolean("show_hidden", false)
         set(value) = prefs.edit().putBoolean("show_hidden", value).apply()
 
+    // ---------- Оформление и главный экран ----------
+
+    var themeMode: ThemeMode
+        get() = runCatching {
+            ThemeMode.valueOf(prefs.getString("theme_mode", null) ?: ThemeMode.SYSTEM.name)
+        }.getOrDefault(ThemeMode.SYSTEM)
+        set(value) = prefs.edit().putString("theme_mode", value.name).apply()
+
+    var startScreen: StartScreen
+        get() = runCatching {
+            StartScreen.valueOf(prefs.getString("start_screen", null) ?: StartScreen.HOME.name)
+        }.getOrDefault(StartScreen.HOME)
+        set(value) = prefs.edit().putString("start_screen", value.name).apply()
+
+    // ---------- Логин и пароль этого телефона ----------
+
+    val phoneLogin: String
+        get() {
+            val existing = prefs.getString("phone_login", null)
+            if (!existing.isNullOrBlank()) return existing
+            val generated = "ph-" + randomToken(8, "abcdefghijkmnopqrstuvwxyz23456789")
+            prefs.edit().putString("phone_login", generated).apply()
+            return generated
+        }
+
+    val phonePassword: String
+        get() {
+            val existing = prefs.getString("phone_password", null)
+            if (!existing.isNullOrBlank()) return existing
+            val generated = randomToken(16, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+            prefs.edit().putString("phone_password", generated).apply()
+            return generated
+        }
+
+    private fun randomToken(length: Int, alphabet: String): String {
+        val random = java.security.SecureRandom()
+        return buildString(length) {
+            repeat(length) {
+                append(alphabet[random.nextInt(alphabet.length)])
+            }
+        }
+    }
+
     // ---------- SMB ----------
 
     fun smbConnections(): List<SmbConnection> {
@@ -118,13 +161,18 @@ class ConnectionStore(context: Context) {
                 val obj = array.optJSONObject(index) ?: return@mapNotNull null
                 val id = obj.optString("id").ifBlank { return@mapNotNull null }
                 val baseUrl = obj.optString("baseUrl").ifBlank { return@mapNotNull null }
-                val token = obj.optString("token").ifBlank { return@mapNotNull null }
+                val login = obj.optString("login").ifBlank { return@mapNotNull null }
+                val password = obj.optString("password").ifBlank { return@mapNotNull null }
                 PcConnection(
                     id = id,
                     name = obj.optString("name").ifBlank { "Компьютер" },
                     baseUrl = baseUrl,
-                    token = token,
+                    login = login,
+                    password = password,
+                    fingerprint = obj.optString("fingerprint"),
                     pcId = obj.optString("pc_id"),
+                    phoneLogin = phoneLogin,
+                    phonePassword = phonePassword,
                 )
             }
         }.getOrDefault(emptyList())
@@ -229,7 +277,9 @@ class ConnectionStore(context: Context) {
                     .put("id", item.id)
                     .put("name", item.name)
                     .put("baseUrl", item.baseUrl)
-                    .put("token", item.token)
+                    .put("login", item.login)
+                    .put("password", item.password)
+                    .put("fingerprint", item.fingerprint)
                     .put("pc_id", item.pcId),
             )
         }

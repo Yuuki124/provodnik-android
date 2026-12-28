@@ -112,8 +112,13 @@ data class PcConnection(
     val id: String,
     val name: String,
     val baseUrl: String,
-    val token: String,
+    val login: String,
+    val password: String,
+    val fingerprint: String = "",
     val pcId: String = "",
+    // Данные телефона подставляются из ConnectionStore при чтении и в сеть не сохраняются.
+    val phoneLogin: String = "",
+    val phonePassword: String = "",
 )
 
 data class PcDiscoveryResult(
@@ -121,7 +126,21 @@ data class PcDiscoveryResult(
     val host: String,
     val port: Int,
     val pcId: String = "",
+    val scheme: String = "https",
+    val fingerprint: String = "",
 )
+
+enum class ThemeMode(val title: String) {
+    SYSTEM("Как в системе"),
+    DARK("Тёмная"),
+    LIGHT("Светлая"),
+}
+
+enum class StartScreen(val route: String, val title: String) {
+    HOME("home", "Главная"),
+    FILES("files", "Файлы"),
+    NETWORK("network", "Сеть"),
+}
 
 data class PcRoot(val name: String, val path: String)
 

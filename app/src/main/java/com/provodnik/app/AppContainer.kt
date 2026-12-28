@@ -1,6 +1,7 @@
 package com.provodnik.app
 
 import android.content.Context
+import com.provodnik.app.data.AppUpdates
 import com.provodnik.app.data.ClipboardStore
 import com.provodnik.app.data.ConnectionStore
 import com.provodnik.app.data.LocalRepository
@@ -24,8 +25,10 @@ class AppContainer(context: Context) {
     val uploads = UploadQueueStore(appContext)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val pcService = PcLinkService(store, messenger, scope, uploads, transfers)
+    val updates = AppUpdates(appContext, scope)
 
     init {
         pcService.start()
+        updates.check()
     }
 }
